@@ -177,3 +177,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+  langsam:
+    name: Gegenprobe langsam
+    runs-on: ubuntu-latest
+    steps:
+      - run: sleep 70
