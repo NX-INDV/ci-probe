@@ -123,3 +123,34 @@ jobs:
           name: getestet-tests-${{ steps.vermerk.outputs.tree }}
           path: ${{ runner.temp }}/getestet
           retention-days: 30
+
+  # Läufe aus workflow_dispatch zählen nicht zu den Checks des PR (statusCheckRollup leer).
+  # Dieser Job setzt je Prüfung einen Commit-Status am geprüften Kopf; er führt keinen Code
+  # des Branches aus.
+  melden:
+    name: Am PR melden
+    needs: [sicherheit, stil, tests]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - name: Commit-Status setzen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+          LAUF: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          declare -A name=([sicherheit]=Sicherheitsmeldungen [stil]=Code-Stil [tests]=Tests)
+          for job in $(jq -r 'keys[]' <<<"$NEEDS"); do
+            ergebnis=$(jq -r --arg j "$job" '.[$j].result' <<<"$NEEDS")
+            case $ergebnis in
+              success|skipped) state=success ;;
+              failure) state=failure ;;
+              *) state=error ;;
+            esac
+            gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$state" \
+              -f context="Prüfen / ${name[$job]:-$job}" -f target_url="$LAUF" \
+              -f description="$ergebnis" --silent
+            echo "$job → $state"
+          done
