@@ -1,0 +1,31 @@
+# Probe: PR ohne Merge geschlossen → Branch löschen. Gemergt erledigt die Repo-Einstellung.
+
+name: Aufräumen
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  branch:
+    name: Branch löschen
+    if: ${{ !github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Branch löschen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          if out=$(gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH" 2>&1); then
+            echo "Branch $BRANCH gelöscht."
+          elif grep -q 'Reference does not exist' <<<"$out"; then
+            echo "Branch $BRANCH war schon gelöscht."
+          else
+            echo "$out"
+            exit 1
+          fi

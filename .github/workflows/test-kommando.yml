@@ -1,0 +1,64 @@
+# Probe: Kommentar „/test“ an einem offenen PR startet „Prüfen“ auf dessen Branch.
+# Checkt nichts aus und führt keinen Code des Branches aus.
+
+name: Test-Kommando
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  starten:
+    name: Prüfen starten
+    if: >-
+      github.event.issue.pull_request &&
+      github.event.issue.state == 'open' &&
+      startsWith(github.event.comment.body, '/test') &&
+      contains(fromJSON('["OWNER", "COLLABORATOR"]'), github.event.comment.author_association)
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      pull-requests: read
+    steps:
+      - name: Prüfen für den PR starten
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.issue.number }}
+        run: |
+          ref=""
+          for versuch in $(seq 1 20); do
+            pr=$(gh api "repos/$GH_REPO/pulls/$PR")
+            kopf=$(jq -r .head.sha <<<"$pr")
+            branch=$(jq -r .head.ref <<<"$pr")
+            quelle=$(jq -r .head.repo.full_name <<<"$pr")
+            mergeable=$(jq -r .mergeable <<<"$pr")
+            merge=$(jq -r .merge_commit_sha <<<"$pr")
+            branchkopf=$(gh api "repos/$GH_REPO/commits/heads/$branch" --jq .sha 2>/dev/null || echo "?")
+            echo "Versuch $versuch: head.sha=$kopf branchkopf=$branchkopf mergeable=$mergeable merge_commit_sha=$merge"
+            if [ "$quelle" != "$GH_REPO" ]; then
+              echo "::error::PR aus einem Fork – /test startet nur Branches dieses Repos."
+              exit 1
+            fi
+            if [ "$mergeable" = true ]; then
+              eltern=$(gh api "repos/$GH_REPO/commits/$merge" --jq '[.parents[].sha] | join(" ")' 2>/dev/null || echo "")
+              echo "  Eltern von $merge: $eltern"
+              if [ "${eltern#* }" = "$kopf" ]; then
+                ref=$merge
+                break
+              fi
+              echo "  veraltet: zweiter Elternteil ist nicht der Kopf"
+            elif [ "$mergeable" = false ]; then
+              break
+            fi
+            sleep 3
+          done
+          if [ -n "$ref" ]; then
+            echo "Prüfe Merge-Commit $ref auf $branch"
+            gh workflow run pruefen.yml --ref "$branch" -f ref="$ref"
+          else
+            echo "::notice::Nicht mergebar oder nicht berechnet – geprüft wird der Kopf von $branch."
+            gh workflow run pruefen.yml --ref "$branch"
+          fi

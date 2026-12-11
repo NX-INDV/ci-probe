@@ -1,0 +1,44 @@
+# Probe: Prüfen (workflow_call) und Paket parallel, danach Deploy – hier nur echo, keine Auslieferung.
+
+name: Tests und Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pruefen:
+    uses: ./.github/workflows/pruefen.yml
+    permissions:
+      contents: read
+      actions: read
+
+  paket:
+    name: Paket
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Paket schnüren
+        run: |
+          echo "Paket aus $(git rev-parse HEAD), Baum $(git rev-parse 'HEAD^{tree}')"
+          sleep 10
+
+  deploy:
+    name: Deploy
+    needs: [pruefen, paket]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    steps:
+      - name: Ausrollen (Probe)
+        run: |
+          echo "Deploy $GITHUB_SHA – nur Probe, keine Auslieferung"
+          sleep 15

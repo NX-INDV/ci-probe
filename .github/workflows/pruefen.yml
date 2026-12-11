@@ -1,0 +1,125 @@
+# Probe: Prüfungen auf Abruf (/test, Final Check) und als Teil von „Tests und Deploy“ auf main.
+
+name: Prüfen
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit, der statt des Branch-Kopfs geprüft wird (leer = Kopf)
+        required: false
+        type: string
+        default: ''
+  workflow_call:
+    inputs:
+      ref:
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+# Ein neuer Abruf auf demselben Branch bricht den laufenden ab; auf main nie.
+concurrency:
+  group: pruefen-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  sicherheit:
+    name: Sicherheitsmeldungen
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - name: Sicherheitsmeldungen
+        env:
+          ROT: ${{ vars.PROBE_SICHERHEIT_ROT }}
+        run: |
+          echo "Geprüft: $(git rev-parse HEAD), Baum $(git rev-parse 'HEAD^{tree}')"
+          if [ "$ROT" = ja ]; then
+            echo "::error::Probe: Sicherheitsmeldung (PROBE_SICHERHEIT_ROT=ja)"
+            exit 1
+          fi
+
+  stand:
+    name: Schon geprüft?
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      stil: ${{ steps.vermerke.outputs.stil }}
+      tests: ${{ steps.vermerke.outputs.tests }}
+    steps:
+      # Gescheiterte Abfrage = nicht geprüft: Die Ausgabe bleibt leer, der Job läuft.
+      - name: Vermerke nachschlagen
+        id: vermerke
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref || github.sha }}
+        run: |
+          tree=$(gh api "repos/$GITHUB_REPOSITORY/commits/$REF" --jq .commit.tree.sha) || exit 0
+          echo "Commit $REF, Baum $tree"
+          for job in stil tests; do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=getestet-$job-$tree" \
+              --jq '[.artifacts[] | select(.expired | not)] | length') || n=0
+            if [ "$n" -gt 0 ]; then
+              echo "$job=true" >> "$GITHUB_OUTPUT"
+              echo "::notice::$job: Baum $tree schon grün geprüft, entfällt."
+            else
+              echo "$job: kein Vermerk für $tree"
+            fi
+          done
+
+  stil:
+    name: Code-Stil
+    needs: stand
+    if: ${{ !cancelled() && needs.stand.outputs.stil != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - name: Code-Stil
+        run: echo "Stil von $(git rev-parse HEAD) (Eltern $(git log -1 --format=%P)), inhalt=$(cat inhalt.txt)"
+      - name: Geprüften Stand vermerken
+        id: vermerk
+        run: |
+          echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+          git rev-parse HEAD > "$RUNNER_TEMP/getestet"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: getestet-stil-${{ steps.vermerk.outputs.tree }}
+          path: ${{ runner.temp }}/getestet
+          retention-days: 30
+
+  tests:
+    name: Tests
+    needs: stand
+    if: ${{ !cancelled() && needs.stand.outputs.tests != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - name: Tests
+        run: |
+          echo "Tests von $(git rev-parse HEAD) (Eltern $(git log -1 --format=%P)), inhalt=$(cat inhalt.txt)"
+          # Etwas Laufzeit, damit Abbruch und Reihenfolge sichtbar werden.
+          sleep 25
+      - name: Geprüften Stand vermerken
+        id: vermerk
+        run: |
+          echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+          git rev-parse HEAD > "$RUNNER_TEMP/getestet"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: getestet-tests-${{ steps.vermerk.outputs.tree }}
+          path: ${{ runner.temp }}/getestet
+          retention-days: 30
