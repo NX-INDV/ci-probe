@@ -20,9 +20,10 @@ on:
 permissions:
   contents: read
 
-# Ein neuer Abruf auf demselben Branch bricht den laufenden ab; auf main nie.
+# Ein neuer Abruf auf demselben Branch bricht den laufenden ab. Auf main eine eigene Gruppe je
+# Lauf: Mit einer gemeinsamen Gruppe ersetzte ein dritter Push den wartenden zweiten (cancelled).
 concurrency:
-  group: pruefen-${{ github.ref }}
+  group: pruefen-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
@@ -133,14 +134,23 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       statuses: write
     steps:
       - name: Commit-Status setzen
         env:
           GH_TOKEN: ${{ github.token }}
           NEEDS: ${{ toJSON(needs) }}
+          REF: ${{ inputs.ref }}
           LAUF: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          # Gemeldet wird am geprüften Kopf: bei einem Merge-Commit aus /test dessen zweiter
+          # Elternteil – ein Push nach /test bekommt so keinen fremden Haken.
+          kopf=$GITHUB_SHA
+          if [ -n "$REF" ]; then
+            kopf=$(gh api "repos/$GITHUB_REPOSITORY/commits/$REF" --jq '.parents[1].sha // .sha')
+          fi
+          echo "Melde an $kopf"
           declare -A name=([sicherheit]=Sicherheitsmeldungen [stil]=Code-Stil [tests]=Tests)
           for job in $(jq -r 'keys[]' <<<"$NEEDS"); do
             ergebnis=$(jq -r --arg j "$job" '.[$j].result' <<<"$NEEDS")
@@ -149,7 +159,7 @@ jobs:
               failure) state=failure ;;
               *) state=error ;;
             esac
-            gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$state" \
+            gh api "repos/$GITHUB_REPOSITORY/statuses/$kopf" -f state="$state" \
               -f context="Prüfen / ${name[$job]:-$job}" -f target_url="$LAUF" \
               -f description="$ergebnis" --silent
             echo "$job → $state"
