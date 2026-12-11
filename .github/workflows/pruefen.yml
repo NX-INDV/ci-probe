@@ -126,21 +126,21 @@ jobs:
           retention-days: 30
 
   # Läufe aus workflow_dispatch zählen nicht zu den Checks des PR (statusCheckRollup leer).
-  # Dieser Job setzt je Prüfung einen Commit-Status am geprüften Kopf; er führt keinen Code
-  # des Branches aus.
+  # Dieser Job setzt je Job dieses Laufs einen Commit-Status am geprüften Kopf; er führt keinen
+  # Code des Branches aus.
   melden:
     name: Am PR melden
     needs: [sicherheit, stil, tests]
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
       statuses: write
     steps:
       - name: Commit-Status setzen
         env:
           GH_TOKEN: ${{ github.token }}
-          NEEDS: ${{ toJSON(needs) }}
           REF: ${{ inputs.ref }}
           LAUF: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -151,18 +151,25 @@ jobs:
             kopf=$(gh api "repos/$GITHUB_REPOSITORY/commits/$REF" --jq '.parents[1].sha // .sha')
           fi
           echo "Melde an $kopf"
-          declare -A name=([sicherheit]=Sicherheitsmeldungen [stil]=Code-Stil [tests]=Tests)
-          for job in $(jq -r 'keys[]' <<<"$NEEDS"); do
-            ergebnis=$(jq -r --arg j "$job" '.[$j].result' <<<"$NEEDS")
-            case $ergebnis in
-              success|skipped) state=success ;;
-              failure) state=failure ;;
-              *) state=error ;;
-            esac
+          # Alle Jobs dieses Versuchs, nicht nur die aus needs: Ein Job, den melden nicht
+          # abwartet, erscheint als Fehler, statt am PR zu fehlen.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
+            --jq '.jobs[] | select(.name != "Am PR melden" and .name != "Schon geprüft?")
+                  | [.name, .status, (.conclusion // "")] | @tsv' |
+          while IFS=$'\t' read -r name status ergebnis; do
+            if [ "$status" != completed ]; then
+              state=error; text="nicht abgewartet: fehlt in needs von melden"
+            else
+              text=$ergebnis
+              case $ergebnis in
+                success|skipped) state=success ;;
+                failure) state=failure ;;
+                *) state=error ;;
+              esac
+            fi
             gh api "repos/$GITHUB_REPOSITORY/statuses/$kopf" -f state="$state" \
-              -f context="Prüfen / ${name[$job]:-$job}" -f target_url="$LAUF" \
-              -f description="$ergebnis" --silent
-            echo "$job → $state"
+              -f context="Prüfen / $name" -f target_url="$LAUF" -f description="$text" --silent
+            echo "$name → $state ($text)"
           done
 
   ungepinnt:
