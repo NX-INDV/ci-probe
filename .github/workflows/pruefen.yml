@@ -164,3 +164,9 @@ jobs:
               -f description="$ergebnis" --silent
             echo "$job → $state"
           done
+
+  ungepinnt:
+    name: Gegenprobe ungepinnt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
