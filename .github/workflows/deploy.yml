@@ -13,9 +13,13 @@ permissions:
 jobs:
   pruefen:
     uses: ./.github/workflows/pruefen.yml
+    # Obergrenze für die Jobs in pruefen.yml: `stand` liest Vermerke, `melden` (nur bei
+    # workflow_dispatch, hier übersprungen) verlangt statuses: write – fehlt es, startet der
+    # ganze Lauf nicht (startup_failure).
     permissions:
       contents: read
       actions: read
+      statuses: write
 
   paket:
     name: Paket
